@@ -1,16 +1,21 @@
 import http from "http";
 import { URL } from "url";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpServer, pool } from "./mcp-app.js";
 
 // =========================================================================
-// CHẾ ĐỘ 2: SSE / HTTP TRANSPORT (DÀNH CHO DEPLOY CLOUD / DOCKER / MẠNG LAN)
+// CHẾ ĐỘ 2: STREAMABLE HTTP (/mcp) & SSE (/sse) TRANSPORT
 // =========================================================================
 // Chạy server độc lập lắng nghe cổng HTTP (mặc định 3000 hoặc process.env.PORT)
-// Cung cấp 2 endpoint chuẩn của giao thức MCP:
-//   - GET  /sse      : Thiết lập kênh truyền luồng Server-Sent Events
-//   - POST /messages : Nhận câu lệnh JSON-RPC từ AI Client (kèm query ?sessionId=...)
-//   - GET  /health   : Kiểm tra trạng thái hoạt động của server (Health check)
+// Cung cấp cả 2 chuẩn giao thức MCP:
+//   1. Streamable HTTP (Chuẩn mới nhất - dùng cho Claude Web / Điện thoại):
+//      - POST /mcp      : Nhận & phản hồi JSON-RPC trực tiếp (Stateless, bền vững)
+//   2. SSE (Chuẩn cũ - giữ tương thích ngược cho mcp-remote / Claude Desktop):
+//      - GET  /sse      : Thiết lập kênh truyền luồng Server-Sent Events
+//      - POST /messages : Nhận câu lệnh JSON-RPC từ AI Client (kèm ?sessionId=...)
+//   3. Health check:
+//      - GET  /health   : Kiểm tra trạng thái hoạt động của server
 // =========================================================================
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -22,8 +27,9 @@ const activeSessions = new Map();
 // Cấu hình CORS để cho phép các ứng dụng Web / AI Client kết nối
 function setCorsHeaders(res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id, Last-Event-ID");
+  res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
 }
 
 const httpServer = http.createServer(async (req, res) => {
@@ -48,11 +54,12 @@ const httpServer = http.createServer(async (req, res) => {
       JSON.stringify(
         {
           status: "UP",
-          service: "FashionShop Admin AI Copilot (MCP SSE Server)",
-          version: "1.0.0",
-          transport: "SSE / HTTP",
-          active_sessions: activeSessions.size,
+          service: "FashionShop Admin AI Copilot (MCP Server)",
+          version: "1.1.0",
+          transports: ["Streamable HTTP (/mcp)", "SSE (/sse)"],
+          active_sse_sessions: activeSessions.size,
           endpoints: {
+            mcp: "/mcp",
             sse: "/sse",
             messages: "/messages?sessionId=<SESSION_ID>"
           },
@@ -62,6 +69,52 @@ const httpServer = http.createServer(async (req, res) => {
         null,
         2
       )
+    );
+    return;
+  }
+
+  // -----------------------------------------------------------------------
+  // 2. Endpoint chuẩn mới Streamable HTTP: /mcp (Stateless - tối ưu cho Render & Mobile)
+  // -----------------------------------------------------------------------
+  if (pathname === "/mcp") {
+    if (req.method === "POST") {
+      const mcpServer = createMcpServer();
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined
+      });
+
+      res.on("close", () => {
+        transport.close().catch(() => {});
+        mcpServer.close().catch(() => {});
+      });
+
+      try {
+        await mcpServer.connect(transport);
+        await transport.handleRequest(req, res);
+      } catch (error) {
+        console.error("[Streamable HTTP /mcp] Lỗi xử lý request:", error);
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              error: { code: -32603, message: "Internal server error" },
+              id: null
+            })
+          );
+        }
+      }
+      return;
+    }
+
+    // Stateless server không giữ kênh GET SSE hay DELETE session
+    res.writeHead(405, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        error: { code: -32000, message: "Method not allowed." },
+        id: null
+      })
     );
     return;
   }
