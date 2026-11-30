@@ -1,0 +1,127 @@
+{
+  "name": "FashionShop - Báo Cáo Doanh Thu & Vận Hành (n8n Cloud -> Render)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 22 * * *"
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger-22h-cloud",
+      "name": "Schedule Trigger (22h mỗi tối)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://fashion-ecommerce-springboot.onrender.com/api/reports/daily-sales",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "fetch-daily-sales-render",
+      "name": "Lấy số liệu FashionShop",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://fashion-ecommerce-springboot.onrender.com/api/reports/daily-pdf",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ date: $('Lấy số liệu FashionShop').item.json.reportDateIso }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          },
+          "timeout": 90000
+        }
+      },
+      "id": "generate-pdf-render",
+      "name": "Tạo File PDF + Nhận xét AI Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "fashionshop.iuh2026@gmail.com",
+        "toEmail": "fashionshop.iuh2026@gmail.com",
+        "subject": "=[BÁO CÁO NGÀY {{ $('Lấy số liệu FashionShop').item.json.reportDate }}] 📊 Doanh thu & Vận hành FashionShop",
+        "emailFormat": "html",
+        "html": "=<div style=\"font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;\">\n  <div style=\"background: #0f172a; color: #ffffff; padding: 20px 24px;\">\n    <div style=\"font-size: 11px; letter-spacing: 2px; color: #93c5fd; font-weight: bold;\">FASHIONSHOP MANAGEMENT</div>\n    <h2 style=\"margin: 6px 0 0 0; font-size: 20px;\">📊 Báo Cáo Doanh Thu &amp; Vận Hành Hằng Ngày</h2>\n    <div style=\"font-size: 13px; color: #cbd5e1; margin-top: 4px;\">{{ $('Lấy số liệu FashionShop').item.json.weekday }}, ngày {{ $('Lấy số liệu FashionShop').item.json.reportDate }}</div>\n  </div>\n  <div style=\"padding: 20px 24px; color: #1e293b;\">\n    <p style=\"margin-top: 0;\">Xin chào <b>Admin</b>, hệ thống đã hoàn tất tổng hợp dữ liệu kinh doanh, biểu đồ phân tích và nhận xét từ AI Gemini cho ngày <b>{{ $('Lấy số liệu FashionShop').item.json.reportDate }}</b>.</p>\n    <table style=\"width: 100%; border-collapse: collapse; margin: 16px 0; background: #f8fafc; border-radius: 8px;\">\n      <tr>\n        <td style=\"padding: 12px; border: 1px solid #e2e8f0;\"><b>💰 Doanh thu thực nhận hôm nay:</b></td>\n        <td style=\"padding: 12px; border: 1px solid #e2e8f0; text-align: right; color: #dc2626; font-size: 16px; font-weight: bold;\">{{ $('Lấy số liệu FashionShop').item.json.formattedRevenue }}</td>\n      </tr>\n      <tr>\n        <td style=\"padding: 12px; border: 1px solid #e2e8f0;\"><b>📦 Đơn hàng hợp lệ / Tổng đơn:</b></td>\n        <td style=\"padding: 12px; border: 1px solid #e2e8f0; text-align: right;\"><b>{{ $('Lấy số liệu FashionShop').item.json.orderCount }}</b> / {{ $('Lấy số liệu FashionShop').item.json.totalOrders }} đơn ({{ $('Lấy số liệu FashionShop').item.json.soldProducts }} sản phẩm)</td>\n      </tr>\n      <tr>\n        <td style=\"padding: 12px; border: 1px solid #e2e8f0;\"><b>⚠️ Đơn chờ duyệt / Đã hủy:</b></td>\n        <td style=\"padding: 12px; border: 1px solid #e2e8f0; text-align: right;\">{{ $('Lấy số liệu FashionShop').item.json.pendingOrders }} chờ duyệt | {{ $('Lấy số liệu FashionShop').item.json.cancelledOrders }} hủy ({{ $('Lấy số liệu FashionShop').item.json.cancelRate }}%)</td>\n      </tr>\n      <tr>\n        <td style=\"padding: 12px; border: 1px solid #e2e8f0;\"><b>🚨 Cảnh báo kho hàng:</b></td>\n        <td style=\"padding: 12px; border: 1px solid #e2e8f0; text-align: right;\">{{ $('Lấy số liệu FashionShop').item.json.outOfStockVariants }} hết hàng | {{ $('Lấy số liệu FashionShop').item.json.lowStockVariants }} sắp hết (&le; 5)</td>\n      </tr>\n    </table>\n    <div style=\"background: #eff6ff; border-left: 4px solid #2563eb; padding: 12px 14px; border-radius: 4px; font-size: 13px;\">\n      📎 <b>Chi tiết đầy đủ nằm trong file PDF đính kèm bên dưới</b>, bao gồm: Bảng KPI 4 nhóm chỉ số, Biểu đồ doanh thu 7 ngày &amp; Top sản phẩm có chú thích, Lời nhận xét &amp; Đề xuất hành động từ AI Gemini, Bảng cảnh báo tồn kho và Phụ lục danh sách đơn hàng.\n    </div>\n    <p style=\"font-size: 12px; color: #94a3b8; text-align: center; margin-top: 20px;\">Báo cáo được tạo tự động lúc {{ $('Lấy số liệu FashionShop').item.json.generatedAt }} bởi FashionShop &amp; n8n Cloud</p>\n  </div>\n</div>",
+        "options": {
+          "appendAttribution": false,
+          "attachments": "data"
+        }
+      },
+      "id": "send-email-admin-cloud",
+      "name": "Gửi Email Cho Admin",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        980,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (22h mỗi tối)": {
+      "main": [
+        [
+          {
+            "node": "Lấy số liệu FashionShop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lấy số liệu FashionShop": {
+      "main": [
+        [
+          {
+            "node": "Tạo File PDF + Nhận xét AI Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tạo File PDF + Nhận xét AI Gemini": {
+      "main": [
+        [
+          {
+            "node": "Gửi Email Cho Admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  }
+}

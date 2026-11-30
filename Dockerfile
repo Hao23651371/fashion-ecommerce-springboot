@@ -24,6 +24,9 @@ RUN ./gradlew bootJar --no-daemon -x test && \
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
+# Cài font tiếng Việt (DejaVu) và fontconfig để JFreeChart & OpenHTMLToPDF xuất PDF có dấu chuẩn trên Linux
+RUN apk add --no-cache font-dejavu fontconfig
+
 # Tạo non-root user để chạy ứng dụng an toàn
 RUN addgroup -S spring && adduser -S spring -G spring
 USER spring:spring
