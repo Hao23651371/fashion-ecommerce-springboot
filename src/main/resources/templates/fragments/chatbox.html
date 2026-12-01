@@ -710,9 +710,17 @@
                 if (csrfToken && csrfHeader) headers[csrfHeader] = csrfToken;
 
                 const currentProductId = getCurrentProductId();
+                // Gửi kèm tối đa 6 tin nhắn trước đó (bỏ tin nhắn user hiện tại vừa push) để AI nhớ ngữ cảnh nhiều lượt
+                const recentHistory = chatHistory.slice(0, -1).slice(-6).map(function (item) {
+                    return {
+                        role: item.who === 'user' ? 'user' : 'assistant',
+                        content: (item.text || '').slice(0, 400)
+                    };
+                });
                 const payload = {
                     message: text,
-                    productId: currentProductId
+                    productId: currentProductId,
+                    history: recentHistory
                 };
 
                 const res = await fetch('/api/chatbot/stream', {
