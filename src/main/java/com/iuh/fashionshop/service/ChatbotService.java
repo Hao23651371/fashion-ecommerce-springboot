@@ -35,6 +35,10 @@ import com.iuh.fashionshop.model.Coupon;
 import com.iuh.fashionshop.model.enums.CouponStatus;
 import com.iuh.fashionshop.model.enums.DiscountType;
 import com.iuh.fashionshop.repository.CouponRepository;
+import com.iuh.fashionshop.service.ChatbotContextAnalyzer.AnalyzedContext;
+import com.iuh.fashionshop.service.ChatbotContextAnalyzer.ChatTurn;
+import com.iuh.fashionshop.service.ChatbotContextAnalyzer.FashionContext;
+import com.iuh.fashionshop.service.ChatbotContextAnalyzer.SizeAdvice;
 import com.iuh.fashionshop.service.ai.OllamaChatClient;
 
 @Service
@@ -101,6 +105,7 @@ public class ChatbotService {
     private final SpringAiGeminiChatClient springAiGeminiChatClient; // Client AI chính kết nối Gemini qua Spring AI
     private final String provider;                         // Bộ xử lý AI được chọn: "gemini" hoặc "ollama"
     private final boolean fallbackToOllama;                // Cờ cho phép tự động fallback sang Ollama khi Gemini lỗi
+    private final ChatbotContextAnalyzer contextAnalyzer = new ChatbotContextAnalyzer(); // Bộ phân tích số đo, giới tính, ngữ cảnh & hội thoại nhiều lượt
 
     public ChatbotService(ProductSearchService searchService,
                           ProductService productService,
@@ -140,20 +145,33 @@ public class ChatbotService {
     /** Endpoint không streaming. */
     //Đợi AI trả lời xong toàn bộ mới trả về một chuỗi String hoàn chỉnh
     public String reply(String userMessage) {
+        return reply(userMessage, null, List.of());
+    }
+
+    /** Endpoint không streaming hỗ trợ ngữ cảnh sản phẩm & lịch sử hội thoại nhiều lượt. */
+    public String reply(String userMessage, Long currentProductId, List<ChatTurn> history) {
         StringBuilder sb = new StringBuilder();
-        streamReply(userMessage, sb::append);
+        streamReply(userMessage, currentProductId, history, sb::append);
         return sb.toString().trim();
     }
 
     /** chattongquat khi không ở 1 sản phẩm chi tiết nào */
     //consumer = như void không trả về gì
     public void streamReply(String userMessage, Consumer<String> out) {
-        streamReply(userMessage, null, out);
+        streamReply(userMessage, null, List.of(), out);
     }
 
-    /** Bản streaming chính thức: Hỗ trợ ngữ cảnh sản phẩm trang chi tiết (/shop/{id}). */
+    /** Bản streaming tương thích ngược (không truyền lịch sử hội thoại). */
     public void streamReply(String userMessage, Long currentProductId, Consumer<String> out) {
+        streamReply(userMessage, currentProductId, List.of(), out);
+    }
+
+    /** Bản streaming chính thức: Hỗ trợ ngữ cảnh sản phẩm (/shop/{id}), số đo cơ thể, lọc giới tính & lịch sử nhiều lượt. */
+    public void streamReply(String userMessage, Long currentProductId, List<ChatTurn> history, Consumer<String> out) {
         long t0 = System.currentTimeMillis();
+
+        // Phân tích số đo (chiều cao/cân nặng), giới tính, dáng người, dịp mặc & gộp lịch sử hội thoại
+        AnalyzedContext ctx = contextAnalyzer.analyze(userMessage, history);
 
         // 0. NẠP DỮ LIỆU SẢN PHẨM NẾU ĐANG Ở TRANG CHI TIẾT SẢN PHẨM (/shop/{id})
         ProductDetailDto currentProduct = null;
@@ -165,8 +183,13 @@ public class ChatbotService {
             }
         }
 
-        // 1. NẾU ĐANG XEM SẢN PHẨM CỤ THỂ, KIỂM TRA để TRẢ LỜI CHÍNH XÁC (SIZE, MÀU, TỒN KHO, GIÁ, CHẤT LIỆU)
+        // 1. NẾU ĐANG XEM SẢN PHẨM CỤ THỂ, KIỂM TRA để TRẢ LỜI CHÍNH XÁC (SỐ ĐO/SIZE, MÀU, TỒN KHO, GIÁ, CHẤT LIỆU)
         if (currentProduct != null) {
+            if (ctx.hasSizeAdvice() && ctx.bodyMentionedInCurrentTurn()) {
+                out.accept(buildCurrentProductFitAnswer(currentProduct, ctx));
+                log.info("Chatbot tư vấn size theo số đo cho sản phẩm ID {} trong {}ms", currentProductId, System.currentTimeMillis() - t0);
+                return;
+            }
             String quickProductAnswer = tryAnswerForCurrentProduct(userMessage, currentProduct);
             if (quickProductAnswer != null) {
                 out.accept(quickProductAnswer);
@@ -175,19 +198,24 @@ public class ChatbotService {
             }
         }
 
-        // 2. NHÓM 1: Câu hỏi  TOÀN SHOP (CHÀO HỎI, MÃ GIẢM GIÁ, LỌC GIÁ, CHÍNH SÁCH...)
-        String exactAnswer = handleGroupOneExact(userMessage);
+        // 2. NHÓM 1: Câu hỏi TOÀN SHOP (CHÀO HỎI, MÃ GIẢM GIÁ, LỌC GIÁ, CHÍNH SÁCH...)
+        String exactAnswer = handleGroupOneExact(userMessage, ctx);
         if (exactAnswer != null) {
             out.accept(exactAnswer);
             log.info("Chatbot trả lời Nhóm 1 (chính xác tuyệt đối) trong {}ms", System.currentTimeMillis() - t0);
             return;
         }
 
-        // 3. NHÓM 2: CÂU HỎI MỞ / TƯ VẤN PHONG CÁCH / PHỐI ĐỒ -> DÙNG LLM KÈM CONTEXT SẢN PHẨM
-        List<ProductDetailDto> products = findProductsWithDetails(userMessage);
+        // 3. NHÓM 2: TƯ VẤN SIZE THEO SỐ ĐO / ĐA NGỮ CẢNH / PHỐI ĐỒ / CÂU HỎI MỞ -> LỌC HÀNG THẬT + LLM
+        List<ProductDetailDto> products = findProductsWithDetails(userMessage, ctx);
         long t1 = System.currentTimeMillis();
 
         StringBuilder contextBuilder = new StringBuilder();
+        String historyBlock = contextAnalyzer.formatConversationHistory(history);
+        if (!historyBlock.isEmpty()) {
+            contextBuilder.append(historyBlock);
+        }
+
         if (currentProduct != null) {
             contextBuilder.append("=== SẢN PHẨM KHÁCH HÀNG ĐANG MỞ XEM TRÊN TRANG CHI TIẾT (Đường dẫn: /shop/").append(currentProduct.id()).append(") ===\n")
                     .append("• Tên sản phẩm: ").append(currentProduct.name()).append("\n")
@@ -208,6 +236,11 @@ public class ChatbotService {
             contextBuilder.append("👉 LƯU Ý BẮT BUỘC: Khách hàng đang đứng tại trang chi tiết của sản phẩm trên. Nếu khách hỏi về \"mẫu này\", \"sản phẩm này\", \"cái này\", \"áo này\", \"mặc đi đâu\", \"phối với gì\"... hãy trả lời chính xác dựa theo dữ liệu thực tế trên, TUYỆT ĐỐI KHÔNG BỊA ĐẶT thông tin sai lệch ngoài dữ liệu.\n\n");
         }
 
+        String guidanceBlock = contextAnalyzer.buildPromptGuidance(ctx);
+        if (!guidanceBlock.isEmpty()) {
+            contextBuilder.append(guidanceBlock);
+        }
+
         // Kiểm tra nếu khách hỏi số lượng lớn (> 5 sản phẩm)
         int requestedQty = extractRequestedQuantity(userMessage);
         if (requestedQty > 5) {
@@ -218,7 +251,7 @@ public class ChatbotService {
                     .append("Sau câu thông báo trên, BẮT BUỘC phải xuống dòng và trình bày từng sản phẩm trên từng dòng riêng biệt, TUYỆT ĐỐI KHÔNG viết dồn cục thành một đoạn văn, và dưới mỗi sản phẩm BẮT BUỘC PHẢI đính kèm đường link /shop/{id} trên một dòng riêng để hệ thống hiển thị thẻ sản phẩm có nút Chi tiết và Tiến hành thanh toán.\n\n");
         }
 
-        contextBuilder.append("DỮ LIỆU CÁC SẢN PHẨM KHÁC LIÊN QUAN TRONG KHO:\n").append(formatProducts(products));
+        contextBuilder.append("DỮ LIỆU CÁC SẢN PHẨM THỰC TẾ PHÙ HỢP TRONG KHO:\n").append(formatProducts(products));
         String userContent = contextBuilder.toString() + "\n\nCÂU HỎI CỦA KHÁCH: " + userMessage;
 
         AtomicBoolean sent = new AtomicBoolean(false);
@@ -227,7 +260,7 @@ public class ChatbotService {
         Consumer<String> streamConsumer = chunk -> {
             if (chunk != null && !chunk.isEmpty()) {
                 if (first.compareAndSet(true, false)) {
-                    log.info("Chatbot: vector {}ms, chữ đầu tiên sau {}ms",
+                    log.info("Chatbot: tìm sản phẩm {}ms, chữ đầu tiên sau {}ms",
                             t1 - t0, System.currentTimeMillis() - t0);
                 }
                 sent.set(true);
@@ -265,13 +298,93 @@ public class ChatbotService {
             }
         }
 
-        if (!success && !sent.get()) {
-            if (products.isEmpty()) {
-                out.accept("Dạ FashionShop rất tiếc hiện trợ lý AI đang bận một chút. Bạn có thể dùng ô tìm kiếm hoặc xem các danh mục thời trang trên menu nha! 🥰");
-            } else {
-                out.accept("Dạ FashionShop gợi ý bạn tham khảo các sản phẩm phù hợp này nhé:\n" + formatProducts(products));
+        if (!sent.get()) {
+            out.accept(buildSmartFallbackReply(products, ctx));
+        }
+    }
+
+    /**
+     * Tư vấn chọn size theo số đo thực tế và kiểm tra tồn kho đúng size cho sản phẩm khách đang mở (/shop/{id}).
+     */
+    private String buildCurrentProductFitAnswer(ProductDetailDto product, AnalyzedContext ctx) {
+        SizeAdvice advice = ctx.sizeAdvice();
+        StringBuilder sb = new StringBuilder();
+        sb.append("📏 **Tư vấn chọn size cho mẫu \"").append(product.name()).append("\":**\n\n");
+        sb.append("• ").append(advice.explanation()).append("\n\n");
+
+        List<VariantDto> matchedVariants = contextAnalyzer.matchingInStockVariants(product, advice);
+        if (product.soldOut() || product.totalStock() <= 0) {
+            sb.append("Dạ rất tiếc hiện tại mẫu này đang **tạm hết hàng** trên toàn hệ thống ạ.\n");
+        } else if (!matchedVariants.isEmpty()) {
+            sb.append("✅ **Tin vui:** Mẫu này hiện **ĐANG CÓ SẴN** đúng size phù hợp với bạn:\n");
+            for (VariantDto v : matchedVariants) {
+                sb.append("   - Màu **").append(v.color()).append("** | Size **").append(v.size())
+                        .append("**: Còn **").append(v.stockQuantity()).append("** cái\n");
+            }
+        } else {
+            sb.append("⚠️ Hiện tại size **").append(advice.sizeListText()).append("** của mẫu này tạm hết hàng.\n");
+            List<VariantDto> otherInStock = product.variants().stream().filter(v -> v.stockQuantity() > 0).toList();
+            if (!otherInStock.isEmpty()) {
+                sb.append("• Các size khác hiện còn sẵn của mẫu này: **")
+                        .append(otherInStock.stream().map(VariantDto::size).distinct().collect(Collectors.joining(", ")))
+                        .append("**.\n");
             }
         }
+
+        sb.append("\n/shop/").append(product.id()).append("\n\n");
+        if (advice.missingWeight() || advice.missingGender()) {
+            sb.append("💬 Bạn cho mình biết thêm **cân nặng (kg)** để mình chốt chuẩn xác 1 size vừa đẹp nhất cho bạn nhé! 🥰");
+        } else {
+            sb.append("💬 Bạn có muốn mình gợi ý thêm cách phối đồ với mẫu này hay xem thêm màu sắc khác không ạ? 🥰");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Phản hồi dự phòng thông minh (khi AI bận / chạy offline không có Ollama):
+     * vẫn hiển thị tư vấn size chuẩn + ngữ cảnh + danh sách thẻ sản phẩm phù hợp nhất.
+     */
+    private String buildSmartFallbackReply(List<ProductDetailDto> products, AnalyzedContext ctx) {
+        StringBuilder sb = new StringBuilder();
+        if (ctx != null && ctx.hasSizeAdvice()) {
+            sb.append("📏 **Tư vấn Size dành cho bạn:**\n")
+                    .append(ctx.sizeAdvice().explanation()).append("\n\n");
+        }
+        if (products == null || products.isEmpty()) {
+            if (sb.length() > 0) {
+                sb.append("Hiện tại shop chưa tìm thấy mẫu đúng tiêu chí này trong kho. Bạn có thể xem thêm tại mục **Cửa hàng** nha!\n\n");
+                sb.append("💬 Bạn có muốn mình tìm theo mức giá hoặc danh mục khác không ạ? 🥰");
+                return sb.toString();
+            }
+            return "Dạ FashionShop rất tiếc hiện trợ lý AI đang bận một chút. Bạn có thể dùng ô tìm kiếm hoặc xem các danh mục thời trang trên menu nha! 🥰";
+        }
+
+        if (ctx != null && ctx.fashionContext() != FashionContext.NONE) {
+            sb.append("✨ **FashionShop gợi ý cho nhu cầu ").append(ctx.fashionContext().displayName()).append(":**\n\n");
+        } else if (ctx != null && ctx.hasSizeAdvice()) {
+            sb.append("✨ **Các mẫu đang còn sẵn size ").append(ctx.sizeAdvice().sizeListText()).append(" phù hợp với bạn:**\n\n");
+        } else {
+            sb.append("Dạ FashionShop gợi ý bạn tham khảo các sản phẩm phù hợp này nhé:\n\n");
+        }
+
+        for (ProductDetailDto p : products) {
+            sb.append(getCategoryIcon(p.categoryName())).append(" **").append(p.name()).append("**\n");
+            sb.append("- Giá bán: **").append(money(p.currentPrice())).append("**");
+            if (p.onSale()) {
+                sb.append(" (Giảm ").append(p.discountPercent()).append("%, giá gốc ").append(money(p.price())).append(")");
+            }
+            sb.append("\n");
+            sb.append("- Kích cỡ còn hàng: ").append(inStockSizesText(p))
+                    .append(" | Màu sắc: ").append(p.colors().stream().map(ColorDto::name).collect(Collectors.joining(", "))).append("\n");
+            sb.append("/shop/").append(p.id()).append("\n\n");
+        }
+
+        if (ctx != null && ctx.hasSizeAdvice() && (ctx.sizeAdvice().missingWeight() || ctx.sizeAdvice().missingGender())) {
+            sb.append("💬 Bạn cho mình biết thêm **cân nặng (kg)** và bạn tìm **đồ Nam hay Nữ** để mình chốt đúng 1 size và lọc chuẩn hơn nữa nhé! 🥰");
+        } else {
+            sb.append("💬 Bạn có muốn mình tư vấn thêm về chất liệu, bảng size hay cách phối đồ với các mẫu trên không ạ? 🥰");
+        }
+        return sb.toString();
     }
 
     // =========================================================================
@@ -385,7 +498,7 @@ public class ChatbotService {
     // NHÓM 1: BỘ XỬ LÝ INTENT CHÍNH XÁC TUYỆT ĐỐI (DETERMINISTIC / RULE-BASED)
     // =========================================================================
 
-    private String handleGroupOneExact(String message) {
+    private String handleGroupOneExact(String message, AnalyzedContext ctx) {
         if (message == null || message.isBlank()) {
             return "Dạ bạn cần tìm sản phẩm, kiểm tra size, lọc giá hay nhận mã giảm giá nào ạ? FashionShop sẵn sàng hỗ trợ bạn ngay nè! 🥰";
         }
@@ -395,6 +508,7 @@ public class ChatbotService {
         if (isGreeting(norm)) {
             return "👋 Xin chào bạn! Mình là trợ lý của **FashionShop** ✨\n\n"
                     + "Mình có thể hỗ trợ bạn:\n"
+                    + "• 📏 **Tư vấn chọn size & phối đồ** theo chiều cao, cân nặng, dịp mặc (ví dụ: *\"Nữ 1m62 52kg tìm đầm đi tiệc\"*)\n"
                     + "• 🎟️ Tra cứu **Mã giảm giá** & Ưu đãi hôm nay\n"
                     + "• 💰 **Lọc sản phẩm theo giá** (ví dụ: *\"dưới 500k\"*, *\"từ 300k đến 700k\"*)\n"
                     + "• 👗 Xem sản phẩm đang **Sale** theo loại (ví dụ: *\"đầm nào đang giảm giá?\"*)\n"
@@ -408,13 +522,13 @@ public class ChatbotService {
         }
 
         // 3. LỌC THEO MỨC GIÁ (VÍ DỤ: "DƯỚI 500K" -> KÊ ÍT NHẤT 5 MÓN)
-        String priceFiltered = tryFilterByPrice(norm, message);
+        String priceFiltered = tryFilterByPrice(norm, message, ctx);
         if (priceFiltered != null) {
             return priceFiltered;
         }
 
         // 4. SẢN PHẨM GIẢM GIÁ THEO DANH MỤC CỤ THỂ (VÍ DỤ: "ĐẦM NÀO ĐANG GIẢM GIÁ?")
-        String categorySale = tryCategorySale(norm, message);
+        String categorySale = tryCategorySale(norm, message, ctx);
         if (categorySale != null) {
             return categorySale;
         }
@@ -425,7 +539,7 @@ public class ChatbotService {
         }
 
         // 6. HỎI VỀ SIZE, MÀU SẮC, TỒN KHO CỦA SẢN PHẨM
-        String stockInfo = tryStockAndVariantInquiry(norm, message);
+        String stockInfo = tryStockAndVariantInquiry(norm, message, ctx);
         if (stockInfo != null) {
             return stockInfo;
         }
@@ -435,7 +549,7 @@ public class ChatbotService {
             return storePolicyAnswer();
         }
 
-        // Không khớp intent Nhóm 1 -> Chuyển sang Nhóm 2 (LLM tư vấn)
+        // Không khớp intent Nhóm 1 -> Chuyển sang Nhóm 2 (LLM tư vấn kèm phân tích số đo & ngữ cảnh)
         return null;
     }
 
@@ -509,7 +623,7 @@ public class ChatbotService {
     }
 
     // ------------------ 3. LỌC GIÁ CHÍNH XÁC (ÍT NHẤT 5 MÓN) ------------------
-    private String tryFilterByPrice(String norm, String rawMessage) {
+    private String tryFilterByPrice(String norm, String rawMessage, AnalyzedContext ctx) {
         // Nhận diện các mẫu câu giá:
         // - "dưới 500k", "< 500k", "dưới 500.000", "dưới 1 triệu", "dưới 1tr"
         // - "từ 200k đến 500k", "khoảng 300k - 600k"
@@ -592,7 +706,26 @@ public class ChatbotService {
         // Trích xuất danh mục nếu khách có nhắc đến (ví dụ: "áo dưới 500k", "quần dưới 500k")
         String catKeyword = extractCategoryKeyword(norm);
 
-        List<ProductDetailDto> allProducts = productService.getAllActiveDetails();
+        List<ProductDetailDto> allActive = productService.getAllActiveDetails();
+        List<ProductDetailDto> allProducts = allActive;
+        // Lọc theo giới tính nếu khách chỉ định rõ (VD: "đồ nam dưới 500k", "đồ nữ dưới 500k")
+        if (ctx != null && ctx.gender() != null) {
+            List<ProductDetailDto> genderPool = allActive.stream()
+                    .filter(p -> contextAnalyzer.matchesGender(p, ctx.gender()))
+                    .toList();
+            if (!genderPool.isEmpty()) {
+                allProducts = genderPool;
+            }
+        }
+        // Nếu khách kèm chiều cao/cân nặng -> ưu tiên sản phẩm còn hàng đúng size gợi ý
+        if (ctx != null && ctx.hasSizeAdvice() && ctx.bodyMentionedInCurrentTurn()) {
+            List<ProductDetailDto> sizePool = allProducts.stream()
+                    .filter(p -> contextAnalyzer.hasRecommendedSizeInStock(p, ctx.sizeAdvice()))
+                    .toList();
+            if (!sizePool.isEmpty()) {
+                allProducts = sizePool;
+            }
+        }
         final BigDecimal fMin = minPrice;
         final BigDecimal fMax = maxPrice;
         final BigDecimal fTarget = targetExactPrice;
@@ -654,6 +787,9 @@ public class ChatbotService {
         List<ProductDetailDto> finalDisplay = displayList.size() > 7 ? displayList.subList(0, 7) : displayList;
 
         StringBuilder sb = new StringBuilder();
+        if (ctx != null && ctx.hasSizeAdvice() && ctx.bodyMentionedInCurrentTurn()) {
+            sb.append("📏 **Tư vấn Size:** ").append(ctx.sizeAdvice().explanation()).append("\n\n");
+        }
         String priceDesc;
         if (fTarget != null) {
             priceDesc = "tầm " + money(fTarget);
@@ -754,7 +890,7 @@ public class ChatbotService {
     }
 
     // ------------------ 4. GIẢM GIÁ THEO DANH MỤC CỤ THỂ ------------------
-    private String tryCategorySale(String norm, String rawMessage) {
+    private String tryCategorySale(String norm, String rawMessage, AnalyzedContext ctx) {
         boolean isSale = isSaleQuestion(norm);
         if (!isSale) {
             return null;
@@ -769,6 +905,7 @@ public class ChatbotService {
         List<ProductDetailDto> onSaleInCat = allProducts.stream()
                 .filter(ProductDetailDto::onSale)
                 .filter(p -> matchesCategory(p, catKeyword))
+                .filter(p -> ctx == null || ctx.gender() == null || contextAnalyzer.matchesGender(p, ctx.gender()))
                 .sorted(Comparator.comparingInt(ProductDetailDto::discountPercent).reversed())
                 .toList();
 
@@ -861,7 +998,12 @@ public class ChatbotService {
     }
 
     // ------------------ 6. BIẾT SIZE, MÀU, TỒN KHO CỦA SẢN PHẨM ------------------
-    private String tryStockAndVariantInquiry(String norm, String rawMessage) {
+    private String tryStockAndVariantInquiry(String norm, String rawMessage, AnalyzedContext ctx) {
+        // Nếu khách hỏi tư vấn size theo chiều cao/cân nặng/dáng người -> chuyển sang Nhóm 2 (Bộ tư vấn Size + Gemini AI)
+        if (ctx != null && ctx.hasBodyMeasurement() && ctx.bodyMentionedInCurrentTurn()) {
+            return null;
+        }
+
         boolean hasStockWord = norm.contains("size") || norm.contains("kich co") || norm.contains("kich thuoc")
                 || norm.contains("mau sac") || norm.contains("mau gi") || norm.contains("con mau")
                 || norm.contains("ton kho") || norm.contains("con hang") || norm.contains("het hang")
@@ -912,6 +1054,7 @@ public class ChatbotService {
             final String fSize = targetSize;
             List<ProductDetailDto> withSize = all.stream()
                     .filter(p -> p.sizes().contains(fSize))
+                    .filter(p -> ctx == null || ctx.gender() == null || contextAnalyzer.matchesGender(p, ctx.gender()))
                     .limit(5)
                     .toList();
 
@@ -1073,30 +1216,60 @@ public class ChatbotService {
     }
 
     // =========================================================================
-    // TÌM SẢN PHẨM PHỤC VỤ LLM (NHÓM 2)
+    // TÌM SẢN PHẨM PHỤC VỤ LLM (NHÓM 2): VECTOR EMBEDDING + LỌC THÔNG MINH THEO SIZE / GIỚI TÍNH / NGỮ CẢNH
     // =========================================================================
 
-    private List<ProductDetailDto> findProductsWithDetails(String question) {
+    private List<ProductDetailDto> findProductsWithDetails(String question, AnalyzedContext ctx) {
+        List<ProductDetailDto> vectorProducts = List.of();
         try {
-            var searchResults = searchService.search(question, MAX_PRODUCTS);
-            if (searchResults.isEmpty()) {
-                return List.of();
+            var searchResults = searchService.search(question, MAX_PRODUCTS * 2);
+            if (searchResults != null && !searchResults.isEmpty()) {
+                List<Long> ids = searchResults.stream()
+                        .filter(r -> r.distance() <= MAX_DISTANCE)
+                        .map(r -> r.product().id())
+                        .toList();
+                if (ids.isEmpty()) {
+                    ids = searchResults.stream().limit(MAX_PRODUCTS).map(r -> r.product().id()).toList();
+                }
+                List<ProductDetailDto> details = productService.getDetailsByIds(ids);
+                if (details != null && !details.isEmpty()) {
+                    vectorProducts = details;
+                }
             }
-            //thành một dòng chảy dữ liệu (Stream) nhằm xử lý các phần tử
-            // theo kiểu dây chuyền (lọc, trích xuất, gom lại) cực kỳ ngắn gọn thay vì phải viết vòng lặp for
-            List<Long> ids = searchResults.stream()
-                    .filter(r -> r.distance() <= MAX_DISTANCE)
-                    .map(r -> r.product().id())
-                    .toList();
-            if (ids.isEmpty()) {
-                // Nếu khoảng cách khắt khe quá thì lấy top 3 kết quả gần nhất
-                ids = searchResults.stream().limit(3).map(r -> r.product().id()).toList();
-            }
-            return productService.getDetailsByIds(ids);
         } catch (Exception e) {
-            log.warn("Chatbot tìm sản phẩm cho LLM lỗi: {}", e.getMessage());
-            return List.of();
+            log.warn("Chatbot tìm sản phẩm bằng vector lỗi (chuyển sang lọc trực tiếp từ CSDL): {}", e.getMessage());
         }
+
+        // Nếu có số đo (size), giới tính, ngữ cảnh đặc biệt hoặc vector chưa có dữ liệu (ví dụ chạy không bật Ollama)
+        // -> kết hợp trực tiếp với toàn bộ sản phẩm đang bán để đảm bảo lọc đúng Giới tính + Size còn hàng + Ngữ cảnh!
+        boolean needCatalogScan = vectorProducts.isEmpty()
+                || (ctx != null && (ctx.hasSizeAdvice() || ctx.gender() != null || ctx.fashionContext() != FashionContext.NONE));
+
+        if (needCatalogScan) {
+            try {
+                List<ProductDetailDto> allActive = productService.getAllActiveDetails();
+                if (allActive != null && !allActive.isEmpty()) {
+                    return contextAnalyzer.rankAndFilterProducts(allActive, question, ctx, MAX_PRODUCTS);
+                }
+            } catch (Exception e) {
+                log.warn("Chatbot tải danh sách sản phẩm dự phòng lỗi: {}", e.getMessage());
+            }
+        }
+
+        return contextAnalyzer.rankAndFilterProducts(vectorProducts, question, ctx, MAX_PRODUCTS);
+    }
+
+    private String inStockSizesText(ProductDetailDto p) {
+        if (p == null) return "";
+        if (p.variants() != null && !p.variants().isEmpty()) {
+            String sizes = p.variants().stream()
+                    .filter(v -> v.stockQuantity() > 0 && v.size() != null && !v.size().isBlank())
+                    .map(VariantDto::size)
+                    .distinct()
+                    .collect(Collectors.joining(", "));
+            if (!sizes.isEmpty()) return sizes;
+        }
+        return p.sizes() != null ? String.join(", ", p.sizes()) : "";
     }
 
     private String formatProducts(List<ProductDetailDto> list) {
@@ -1106,7 +1279,8 @@ public class ChatbotService {
         StringBuilder sb = new StringBuilder();
         for (ProductDetailDto p : list) {
             sb.append("• Tên sản phẩm: ").append(p.name())
-                    .append("\n  - Danh mục: ").append(p.categoryName());
+                    .append("\n  - Danh mục: ").append(p.categoryName())
+                    .append(" | Đối tượng: ").append(p.genderLabel());
             if (p.onSale()) {
                 sb.append("\n  - Giá bán: ").append(money(p.salePrice()))
                         .append(" (Giá gốc: ").append(money(p.price()))
@@ -1114,7 +1288,7 @@ public class ChatbotService {
             } else {
                 sb.append("\n  - Giá bán: ").append(money(p.price()));
             }
-            sb.append("\n  - Kích cỡ có sẵn: ").append(String.join(", ", p.sizes()));
+            sb.append("\n  - Kích cỡ còn hàng: ").append(inStockSizesText(p));
             sb.append("\n  - Màu sắc: ").append(p.colors().stream().map(ColorDto::name).collect(Collectors.joining(", ")));
             sb.append("\n  - Tồn kho: ").append(p.totalStock()).append(" sản phẩm");
             sb.append("\n  - Link xem và thanh toán (BẮT BUỘC chèn vào câu trả lời trên một dòng riêng): /shop/").append(p.id()).append("\n\n");

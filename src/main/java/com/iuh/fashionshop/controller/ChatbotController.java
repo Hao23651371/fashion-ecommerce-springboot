@@ -11,6 +11,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.text.NumberFormat;
@@ -21,13 +23,18 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import com.iuh.fashionshop.service.ChatbotContextAnalyzer.ChatTurn;
 import com.iuh.fashionshop.service.ChatbotService;
 
 @RestController
 @RequestMapping("/api/chatbot")
 public class ChatbotController {
 
-    public record ChatRequest(String message, Long productId) {}
+    public record ChatRequest(String message, Long productId, List<ChatTurn> history) {
+        public ChatRequest(String message, Long productId) {
+            this(message, productId, List.of());
+        }
+    }
 
     private final ChatbotService chatbotService;
 
@@ -38,6 +45,23 @@ public class ChatbotController {
     private static String clean(ChatRequest req) {
         String msg = (req == null || req.message() == null) ? "" : req.message().trim();
         return msg.length() > 500 ? msg.substring(0, 500) : msg;
+    }
+
+    private static List<ChatTurn> cleanHistory(ChatRequest req) {
+        if (req == null || req.history() == null || req.history().isEmpty()) {
+            return List.of();
+        }
+        List<ChatTurn> result = new ArrayList<>();
+        int start = Math.max(0, req.history().size() - 6);
+        for (int i = start; i < req.history().size(); i++) {
+            ChatTurn t = req.history().get(i);
+            if (t == null || t.content() == null || t.content().isBlank()) continue;
+            String role = "user".equalsIgnoreCase(t.role()) ? "user" : "assistant";
+            String content = t.content().trim();
+            if (content.length() > 400) content = content.substring(0, 400);
+            result.add(new ChatTurn(role, content));
+        }
+        return result;
     }
 
     /**
@@ -52,6 +76,7 @@ public class ChatbotController {
     public ResponseEntity<StreamingResponseBody> stream(@RequestBody ChatRequest req) {
         String msg = clean(req);
         Long productId = req != null ? req.productId() : null;
+        List<ChatTurn> history = cleanHistory(req);
         StreamingResponseBody body = out -> {
             Writer w = new OutputStreamWriter(out, StandardCharsets.UTF_8);
             if (msg.isEmpty()) {
@@ -60,7 +85,7 @@ public class ChatbotController {
                 return;
             }
             // chổ này đẩy tưng chữ ra màn hình này còn if trên nếu nó rổng thì nó tự đẩy câu kia á
-            chatbotService.streamReply(msg, productId, chunk -> {
+            chatbotService.streamReply(msg, productId, history, chunk -> {
                 try {
                     w.write(chunk);
                     w.flush();   // Đẩy ngay từng chữ về màn hình khách hàng

@@ -9,11 +9,16 @@ import com.iuh.fashionshop.model.enums.DiscountType;
 import com.iuh.fashionshop.model.enums.Gender;
 import com.iuh.fashionshop.model.enums.ProductStatus;
 import com.iuh.fashionshop.repository.CouponRepository;
+import com.iuh.fashionshop.service.ChatbotContextAnalyzer.AnalyzedContext;
+import com.iuh.fashionshop.service.ChatbotContextAnalyzer.BodyShape;
+import com.iuh.fashionshop.service.ChatbotContextAnalyzer.ChatTurn;
+import com.iuh.fashionshop.service.ChatbotContextAnalyzer.FashionContext;
 import com.iuh.fashionshop.service.ai.OllamaChatClient;
 import com.iuh.fashionshop.service.ai.SpringAiGeminiChatClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -24,6 +29,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -236,5 +242,100 @@ class ChatbotServiceTest {
         assertTrue(reply.contains("Đổi trả dễ dàng"));
         assertTrue(reply.contains("7 ngày"));
         assertTrue(reply.contains("1900 6868"));
+    }
+
+    @Test
+    void testHeightOnlyConsultation_1m62_SuggestsSizeRangeAndAsksMissingInfo() {
+        when(productService.getAllActiveDetails()).thenReturn(mockProducts);
+
+        String reply = chatbotService.reply("Tôi cao 1m62 thì tư vấn đồ phù hợp");
+        assertNotNull(reply);
+        assertTrue(reply.contains("1m62"));
+        assertTrue(reply.contains("S") && reply.contains("M"));
+        assertTrue(reply.contains("cân nặng"));
+        assertTrue(reply.contains("/shop/"));
+
+        ArgumentCaptor<String> promptCaptor = ArgumentCaptor.forClass(String.class);
+        verify(ollamaChatClient).stream(any(), promptCaptor.capture(), any());
+        assertTrue(promptCaptor.getValue().contains("PHÂN TÍCH SỐ ĐO & TƯ VẤN SIZE"));
+    }
+
+    @Test
+    void testMultiTurnConversation_MergesHeightFromHistoryWithWeightAndGender() {
+        when(productService.getAllActiveDetails()).thenReturn(mockProducts);
+
+        List<ChatTurn> history = List.of(
+                new ChatTurn("user", "Tôi cao 1m62 thì tư vấn đồ phù hợp"),
+                new ChatTurn("assistant", "Bạn cho mình biết thêm cân nặng và giới tính nhé!")
+        );
+
+        String reply = chatbotService.reply("Nữ 52kg đi tiệc", null, history);
+        assertNotNull(reply);
+        assertTrue(reply.contains("Size M"));
+        assertTrue(reply.contains("Đầm lụa dáng dài màu be"));
+        // Không gợi ý quần short nam cho khách nữ
+        assertFalse(reply.contains("Quần short kaki nam"));
+
+        ArgumentCaptor<String> promptCaptor = ArgumentCaptor.forClass(String.class);
+        verify(ollamaChatClient).stream(any(), promptCaptor.capture(), any());
+        String prompt = promptCaptor.getValue();
+        assertTrue(prompt.contains("LỊCH SỬ HỘI THOẠI GẦN ĐÂY"));
+        assertTrue(prompt.contains("1m62"));
+        assertTrue(prompt.contains("52kg"));
+        assertTrue(prompt.contains("Đi tiệc"));
+    }
+
+    @Test
+    void testCurrentProductFitCheck_ChecksExactSizeStockOnOpenedProduct() {
+        when(productService.getProductDetail(1L)).thenReturn(mockProducts.get(0));
+
+        String reply = chatbotService.reply("Mẫu này mình nữ 1m62 52kg mặc vừa không?", 1L, List.of());
+        assertNotNull(reply);
+        assertTrue(reply.contains("Đầm lụa dáng dài màu be"));
+        assertTrue(reply.contains("Size M"));
+        assertTrue(reply.contains("15")); // Size M màu Be còn 15 cái
+        assertTrue(reply.contains("/shop/1"));
+    }
+
+    @Test
+    void testContextAnalyzer_DistinguishesPetiteFromMaleAndDetectsRichContexts() {
+        ChatbotContextAnalyzer analyzer = new ChatbotContextAnalyzer();
+
+        // "nấm lùn" (có dấu hoặc không dấu) không được nhận nhầm thành giới tính Nam
+        AnalyzedContext petite = analyzer.analyze("mình nấm lùn 1m52 muốn hack dáng", List.of());
+        assertEquals(152, petite.heightCm());
+        assertNull(petite.gender());
+        assertEquals(BodyShape.PETITE, petite.bodyShape());
+        assertEquals(FashionContext.BODY_FLATTER, petite.fashionContext());
+
+        AnalyzedContext male = analyzer.analyze("nam cao 1.75m nặng 72 ký tìm đồ công sở", List.of());
+        assertEquals(175, male.heightCm());
+        assertEquals(72, male.weightKg());
+        assertEquals(Gender.MALE, male.gender());
+        assertEquals("L", male.sizeAdvice().primarySize());
+        assertEquals(FashionContext.OFFICE, male.fashionContext());
+
+        AnalyzedContext gift = analyzer.analyze("mua tặng bạn gái sinh nhật", List.of());
+        assertEquals(Gender.FEMALE, gift.gender());
+        assertEquals(FashionContext.GIFT, gift.fashionContext());
+
+        AnalyzedContext stylingTop = analyzer.analyze("quần jean đen phối áo gì đẹp", List.of());
+        assertEquals(FashionContext.STYLING_MATCH, stylingTop.fashionContext());
+        assertEquals(ChatbotContextAnalyzer.StylingTarget.TOP, stylingTop.stylingTarget());
+
+        AnalyzedContext stylingBottom = analyzer.analyze("áo sơ mi trắng nên phối với quần nào cho đẹp", List.of());
+        assertEquals(FashionContext.STYLING_MATCH, stylingBottom.fashionContext());
+        assertEquals(ChatbotContextAnalyzer.StylingTarget.BOTTOM, stylingBottom.stylingTarget());
+    }
+
+    @Test
+    void testStylingMatch_ShirtWithPants_OnlyReturnsPantsNotShirts() {
+        when(productService.getAllActiveDetails()).thenReturn(mockProducts);
+
+        String reply = chatbotService.reply("áo sơ mi trắng nên phối với quần nào cho đẹp");
+        assertNotNull(reply);
+        assertTrue(reply.contains("Quần short kaki nam màu xanh rêu"));
+        assertFalse(reply.contains("Áo sơ mi linen trắng tối giản"));
+        assertFalse(reply.contains("Áo thun cotton basic"));
     }
 }
