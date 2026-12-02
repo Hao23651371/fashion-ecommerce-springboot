@@ -3,6 +3,8 @@ package com.iuh.fashionshop.controller;
 import com.iuh.fashionshop.dto.ProductCardDto;
 import com.iuh.fashionshop.service.ProductSearchService;
 import com.iuh.fashionshop.service.ProductService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -20,6 +22,7 @@ import java.util.Map;
  * Tầng 3 chỉ chạy khi tầng 1 và 2 không ra kết quả nào. Không phân biệt hoa thường.
  */
 @RestController
+@Tag(name = "Tìm kiếm Sản phẩm", description = "API gợi ý tìm kiếm thông minh 3 tầng (Chính xác, Không dấu, Vector Embedding)")
 public class ProductSearchController {
 
     /** Ngưỡng khoảng cách cosine cho tầng vector: càng nhỏ càng khắt khe. Chỉnh sau khi thử. */
@@ -41,6 +44,7 @@ public class ProductSearchController {
     }
 
     /** Thử: http://localhost:8080/api/products/search?q=quần */
+    @Operation(summary = "Tìm kiếm gợi ý sản phẩm", description = "Trả về tối đa limit (1..20) sản phẩm khớp từ khóa q. Trả về [] nếu q rỗng, 400 nếu thiếu q.")
     @GetMapping("/api/products/search")
     public List<Suggestion> search(@RequestParam("q") String q,
                                    @RequestParam(value = "limit", defaultValue = "6") int limit) {

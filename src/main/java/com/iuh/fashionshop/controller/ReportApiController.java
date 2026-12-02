@@ -4,6 +4,8 @@ import com.iuh.fashionshop.dto.DailyReportDto;
 import com.iuh.fashionshop.service.ai.SpringAiGeminiChatClient;
 import com.iuh.fashionshop.service.report.DailyReportPdfService;
 import com.iuh.fashionshop.service.report.DailyReportService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -27,6 +29,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/reports")
+@Tag(name = "Báo cáo & Tự động hóa (n8n)", description = "API thống kê doanh thu hằng ngày, phân tích AI Gemini và xuất file báo cáo PDF kèm biểu đồ")
 public class ReportApiController {
 
     private static final Logger log = LoggerFactory.getLogger(ReportApiController.class);
@@ -55,6 +58,7 @@ public class ReportApiController {
         this.geminiChatClient = geminiChatClient;
     }
 
+    @Operation(summary = "Lấy số liệu báo cáo doanh thu hằng ngày (JSON)", description = "Trả về 4 nhóm chỉ số KPI, top sản phẩm, cảnh báo tồn kho và ngữ cảnh aiContext. Hỗ trợ lọc ?date=YYYY-MM-DD.")
     @GetMapping("/daily-sales")
     public Map<String, Object> getDailySales(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
@@ -107,6 +111,7 @@ public class ReportApiController {
 
     public record DailyPdfRequest(String date, String aiAnalysis) {}
 
+    @Operation(summary = "Xuất file báo cáo PDF (POST)", description = "Nhận ngày và đoạn nhận xét AI (tự gọi Spring AI Gemini nếu để trống) và trả về file PDF A4 kèm biểu đồ.")
     @PostMapping(value = "/daily-pdf", produces = MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<byte[]> generateDailyPdfPost(@RequestBody(required = false) DailyPdfRequest request) {
         LocalDate targetDate = null;
@@ -120,6 +125,7 @@ public class ReportApiController {
         return buildPdfResponse(targetDate, aiAnalysis, false);
     }
 
+    @Operation(summary = "Xem nhanh báo cáo PDF trên trình duyệt (GET)", description = "Mở trực tiếp file PDF báo cáo trong trình duyệt theo ngày tùy chọn (?date=YYYY-MM-DD).")
     @GetMapping(value = "/daily-pdf", produces = MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<byte[]> generateDailyPdfGet(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,

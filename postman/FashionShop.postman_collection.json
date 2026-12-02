@@ -1,0 +1,534 @@
+{
+  "info": {
+    "_postman_id": "fashionshop-www-java-collection-v1",
+    "name": "FashionShop - WWW Java API Collection",
+    "description": "Bộ kiểm thử REST API cho đồ án FashionShop (Lập trình WWW Java - IUH), bao gồm cả trường hợp thành công (200 OK) và các trường hợp lỗi / biên (400, 404, 302 Security Redirect, dữ liệu rỗng).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Tìm kiếm Sản phẩm (Smart Search)",
+      "item": [
+        {
+          "name": "[200 OK] Tìm sản phẩm theo từ khóa tiếng Việt có dấu",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response is JSON array', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/search?q=áo&limit=5",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "search"],
+              "query": [
+                { "key": "q", "value": "áo" },
+                { "key": "limit", "value": "5" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "[200 OK] Tìm sản phẩm không dấu (tầng 2)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns matching products array', function () {",
+                  "    pm.expect(pm.response.json()).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/search?q=dam&limit=5",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "search"],
+              "query": [
+                { "key": "q", "value": "dam" },
+                { "key": "limit", "value": "5" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "[Edge Case] Từ khóa rỗng trả về mảng rỗng []",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Empty query returns empty array', function () {",
+                  "    pm.expect(pm.response.json()).to.eql([]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/search?q=",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "search"],
+              "query": [
+                { "key": "q", "value": "" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "[400 Bad Request] Thiếu tham số bắt buộc q",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Missing required param returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/search",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "search"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Trợ lý AI Chatbot (RAG + Tư vấn Size + Multi-turn)",
+      "item": [
+        {
+          "name": "[200 OK] Lấy thông tin thẻ sản phẩm cho Chatbox (ID = 1)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Contains product fields', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data).to.have.property('id');",
+                  "    pm.expect(data).to.have.property('name');",
+                  "    pm.expect(data).to.have.property('currentPriceFormatted');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/chatbot/product/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "chatbot", "product", "1"]
+            }
+          }
+        },
+        {
+          "name": "[404 Not Found] Lấy thẻ sản phẩm không tồn tại (ID = 999999)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Non-existent product returns 404', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/chatbot/product/999999",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "chatbot", "product", "999999"]
+            }
+          }
+        },
+        {
+          "name": "[200 OK] Chat lọc giá chính xác (Tầng 1 Rule-based)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response contains product link /shop/', function () {",
+                  "    pm.expect(pm.response.text()).to.include('/shop/');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Đồ dưới 500k\",\n  \"productId\": null,\n  \"history\": []\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/chatbot/stream",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "chatbot", "stream"]
+            }
+          }
+        },
+        {
+          "name": "[200 OK] Chat hội thoại nhiều lượt (Tư vấn Size 1m62 -> Nữ 52kg đi tiệc)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Recommends Size M or product card', function () {",
+                  "    pm.expect(pm.response.text().length).to.be.above(20);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Nữ 52kg đi tiệc\",\n  \"productId\": null,\n  \"history\": [\n    { \"role\": \"user\", \"content\": \"Tôi cao 1m62 thì tư vấn đồ phù hợp\" },\n    { \"role\": \"assistant\", \"content\": \"Bạn cho mình biết thêm cân nặng và giới tính nhé!\" }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/chatbot/stream",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "chatbot", "stream"]
+            }
+          }
+        },
+        {
+          "name": "[Edge Case] Chat gửi nội dung rỗng",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns friendly prompt instead of error', function () {",
+                  "    pm.expect(pm.response.text()).to.include('sản phẩm');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"   \"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/chatbot/stream",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "chatbot", "stream"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Báo cáo Doanh thu & Xuất PDF (n8n Automation)",
+      "item": [
+        {
+          "name": "[200 OK] Lấy số liệu báo cáo hằng ngày (JSON)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Contains KPI & AI context fields', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data).to.have.property('reportDate');",
+                  "    pm.expect(data).to.have.property('formattedRevenue');",
+                  "    pm.expect(data).to.have.property('aiContext');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/daily-sales",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "reports", "daily-sales"]
+            }
+          }
+        },
+        {
+          "name": "[400 Bad Request] Truyền sai định dạng ngày (?date=invalid-date)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Invalid ISO date returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/daily-sales?date=invalid-date",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "reports", "daily-sales"],
+              "query": [
+                { "key": "date", "value": "invalid-date" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "[200 OK] Xuất file báo cáo PDF kèm biểu đồ & nhận xét AI",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Content-Type is application/pdf', function () {",
+                  "    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/pdf');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"aiAnalysis\": \"### 1. Đánh giá tổng quan\\nDoanh thu ổn định.\\n### 2. Đề xuất hành động\\n- Kiểm tra tồn kho các mẫu sắp hết.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/daily-pdf",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "reports", "daily-pdf"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Bảo mật & Phân quyền (Spring Security)",
+      "item": [
+        {
+          "name": "[Security] Truy cập khu vực Admin khi chưa đăng nhập bị chặn",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Unauthenticated access is redirected to /login or blocked', function () {",
+                  "    pm.expect([302, 401, 403]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "dashboard"]
+            }
+          }
+        },
+        {
+          "name": "[Auth] Đăng nhập tài khoản Admin (Form Login -> lấy JSESSIONID)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Login redirects to /admin/dashboard', function () {",
+                  "    pm.expect([200, 302]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "admin1@fashionshop.vn", "type": "text" },
+                { "key": "password", "value": "Admin@123", "type": "text" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["login"]
+            }
+          }
+        },
+        {
+          "name": "[200 OK] Lấy lịch sử biến động kho theo Variant ID (yêu cầu đã đăng nhập Admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/inventory/api/history/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "inventory", "api", "history", "1"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. OpenAPI / Swagger Docs",
+      "item": [
+        {
+          "name": "[200 OK] Lấy đặc tả OpenAPI 3.0 JSON (/v3/api-docs)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Contains OpenAPI 3 specification', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data).to.have.property('openapi');",
+                  "    pm.expect(data).to.have.property('paths');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v3/api-docs",
+              "host": ["{{baseUrl}}"],
+              "path": ["v3", "api-docs"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

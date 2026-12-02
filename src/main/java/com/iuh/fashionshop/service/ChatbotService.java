@@ -679,8 +679,9 @@ public class ChatbotService {
         }
 
         // 4. Mức giá cụ thể / đơn giá: "có áo 50k không", "có áo 50.000 không", "áo 50k", "tầm 50k", "giá 50k"
+        // Dùng k(?![a-z]) để TUYỆT ĐỐI không bắt nhầm cân nặng "52kg", "52ky", "52ki" thành giá "52k"
         if (!hasPriceIntent) {
-            Pattern exactPat = Pattern.compile("(?:gia|tam|khoang|co|tim|\\b)\\s*(?:ao|quan|dam|vay|do|sp|san pham)?(?:\\s+nao)?\\s*(\\d+[\\d.,]*(?:k|tr|trieu|nghin|ngan|\\.000|000))(?:\\s*(?:d|đ|vnd|dong))?", Pattern.CASE_INSENSITIVE);
+            Pattern exactPat = Pattern.compile("(?:gia|tam|khoang|co|tim|\\b)\\s*(?:ao|quan|dam|vay|do|sp|san pham)?(?:\\s+nao)?\\s*(\\d+[\\d.,]*(?:k(?![a-z])|tr(?![a-z])|trieu|nghin|ngan|\\.000|000))(?:\\s*(?:d|đ|vnd|dong))?(?![a-z])", Pattern.CASE_INSENSITIVE);
             Matcher mExact = exactPat.matcher(norm);
             if (mExact.find()) {
                 BigDecimal parsed = parseMoneyString(mExact.group(1));

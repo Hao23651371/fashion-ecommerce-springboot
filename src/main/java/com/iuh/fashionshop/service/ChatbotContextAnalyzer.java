@@ -415,8 +415,8 @@ public class ChatbotContextAnalyzer {
 
         boolean explicitFemale = rawLower.contains("nữ")
                 || norm.contains("con gai") || norm.contains("ban gai") || norm.contains("phu nu")
-                || norm.contains("chi em") || norm.contains("tang me") || norm.contains("cho me")
-                || norm.contains("tang vo") || norm.contains("cho vo") || norm.contains("nguoi yeu nu")
+                || norm.contains("chi em") || norm.contains("nguoi yeu nu")
+                || norm.matches(".*\\b(?:tang|cho)\\s+(?:me|vo)\\b.*")
                 || norm.matches(".*\\bnu\\b.*");
 
         // Loại bỏ các cụm tiếng Việt dễ trùng chữ "nam" khi bỏ dấu ("nấm lùn", "năm nay", "năm mới", "năm trăm"...)
@@ -425,8 +425,7 @@ public class ChatbotContextAnalyzer {
                 .replaceAll("\\bnam\\s+(?:lun|nay|ngoai|moi|sau|truoc|muoi|tram|nghin|ngan|tuoi|thang|ngay)\\b", " ");
         boolean explicitMale = norm.contains("con trai") || norm.contains("ban trai")
                 || norm.contains("dan ong") || norm.contains("anh em")
-                || norm.contains("tang bo") || norm.contains("cho bo") || norm.contains("tang ba")
-                || norm.contains("tang chong") || norm.contains("cho chong")
+                || norm.matches(".*\\b(?:tang|cho)\\s+(?:bo|ba|chong)\\b.*")
                 || cleanedForMale.matches(".*\\bnam\\b.*");
 
         if (explicitFemale && !explicitMale) return Gender.FEMALE;
@@ -473,8 +472,11 @@ public class ChatbotContextAnalyzer {
     public FashionContext extractFashionContext(String norm, BodyShape shape) {
         if (norm == null || norm.isBlank()) return FashionContext.NONE;
 
-        if (norm.contains("phoi do") || norm.contains("phoi voi") || norm.contains("mac voi")
-                || norm.contains("mix do") || norm.contains("ket hop voi") || norm.contains("phoi sao")) {
+        if (norm.contains("phoi do") || norm.contains("phoi voi") || norm.contains("phoi cung")
+                || norm.contains("mac voi") || norm.contains("mac cung") || norm.contains("mix do")
+                || norm.contains("ket hop voi") || norm.contains("phoi sao")
+                || norm.contains("phoi ao") || norm.contains("phoi quan") || norm.contains("phoi chan vay")
+                || norm.contains("phoi khoac") || norm.contains("phoi blazer")) {
             return FashionContext.STYLING_MATCH;
         }
         if (norm.contains("tang qua") || norm.contains("mua tang") || norm.contains("qua sinh nhat")

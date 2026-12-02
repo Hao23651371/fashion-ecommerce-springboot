@@ -25,9 +25,12 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 
 import com.iuh.fashionshop.service.ChatbotContextAnalyzer.ChatTurn;
 import com.iuh.fashionshop.service.ChatbotService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 @RestController
 @RequestMapping("/api/chatbot")
+@Tag(name = "Chatbot AI", description = "Trợ lý tư vấn thời trang AI (Streaming, Tư vấn Size theo số đo, Đa ngữ cảnh & Hội thoại nhiều lượt)")
 public class ChatbotController {
 
     public record ChatRequest(String message, Long productId, List<ChatTurn> history) {
@@ -72,6 +75,7 @@ public class ChatbotController {
      * Mở luồng StreamingResponseBody đẩy từng từ (chunk text) về trình duyệt theo thời gian thực
      * (giúp người dùng không phải chờ đợi lâu). Tự động ngắt gọi AI khi người dùng đóng khung chat.
      */
+    @Operation(summary = "Chat tư vấn thời trang (Streaming)", description = "Hỗ trợ ngữ cảnh sản phẩm đang xem (productId) và lịch sử hội thoại nhiều lượt (history).")
     @PostMapping("/stream")
     public ResponseEntity<StreamingResponseBody> stream(@RequestBody ChatRequest req) {
         String msg = clean(req);
@@ -105,6 +109,7 @@ public class ChatbotController {
      * - Trả về: Ảnh sản phẩm, tên, giá bán, giá gốc, % giảm, danh mục, tồn kho.
      * - Dùng để hiển thị card sản phẩm đẹp mắt (ảnh bên trái, thông tin bên phải, link bên dưới).
      */
+    @Operation(summary = "Lấy thông tin thẻ sản phẩm theo ID", description = "Trả về 200 kèm ảnh, giá, tồn kho hoặc 404 nếu sản phẩm không tồn tại.")
     @GetMapping("/product/{id}")
     public ResponseEntity<?> getProductSummary(@PathVariable Long id) {
         var p = chatbotService.getProductDetail(id);
