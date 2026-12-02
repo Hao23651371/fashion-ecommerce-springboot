@@ -155,6 +155,9 @@ FashionShop/
 │   ├── fashion4.sql                         # Dữ liệu đơn hàng mẫu
 │   └── fashion5.sql                         # Dữ liệu lịch sử biến động kho
 ├── mcp-server/                              # Module MCP Server độc lập (Node.js) cho Admin AI
+├── n8n-workflows/                           # File mẫu workflow tự động hóa n8n (Báo cáo PDF AI)
+├── postman/                                 # Postman Collection kiểm thử REST API (thành công & lỗi)
+│   └── FashionShop.postman_collection.json
 ├── src/main/java/com/iuh/fashionshop/
 │   ├── config/                              # Cấu hình Spring Security, Global Attributes, Model Advice
 │   ├── controller/                          # Controllers Storefront, Auth và Admin
@@ -171,7 +174,21 @@ FashionShop/
 
 ---
 
-## 6. Lệnh Kiểm thử và Đóng gói
+## 6. Tài liệu API (Swagger / OpenAPI) & Postman Collection
+
+### 6.1. Giao diện tài liệu API trực quan (Swagger UI)
+Sau khi khởi chạy ứng dụng, truy cập trực tiếp (không cần đăng nhập):
+- **Swagger UI:** `http://localhost:8080/swagger-ui.html`
+- **Đặc tả OpenAPI 3.0 (JSON):** `http://localhost:8080/v3/api-docs`
+
+### 6.2. Kiểm thử API bằng Postman Collection
+1. Mở ứng dụng **Postman** $\rightarrow$ bấm **Import**.
+2. Chọn file `postman/FashionShop.postman_collection.json` trong repository.
+3. Collection đã được tích hợp sẵn biến `{{baseUrl}}` (mặc định `http://localhost:8080`) và script kiểm thử tự động (`Tests`) cho cả trường hợp **thành công (200 OK)** lẫn **trường hợp lỗi / biên (400, 404, chặn truy cập chưa đăng nhập, dữ liệu rỗng)** ở các nhóm: Tìm kiếm sản phẩm, Chatbot AI, Báo cáo doanh thu & PDF, Spring Security và OpenAPI.
+
+---
+
+## 7. Lệnh Kiểm thử và Đóng gói
 
 ```bash
 # Biên dịch mã nguồn Java
