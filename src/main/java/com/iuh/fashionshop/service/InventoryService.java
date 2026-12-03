@@ -20,13 +20,12 @@ import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
+/**
+ * Điều phối nghiệp vụ tồn kho, phiếu nhập, kiểm kê và lịch sử biến động.
+ * Mọi thay đổi số lượng đều được ghi nhận để truy vết theo từng biến thể.
+ */
 @Service
 public class InventoryService {
 
@@ -52,6 +51,9 @@ public class InventoryService {
     private final UserProfileRepository userProfileRepository;
     private final CategoryRepository categoryRepository;
 
+    /**
+     * Khởi tạo dịch vụ kho cùng các kho dữ liệu liên quan.
+     */
     public InventoryService(ProductVariantRepository variantRepository,
                             StockHistoryRepository stockHistoryRepository,
                             UserProfileRepository userProfileRepository,
@@ -62,20 +64,36 @@ public class InventoryService {
         this.categoryRepository = categoryRepository;
     }
 
+    /**
+     * Tra mã màu hiển thị trong kho; màu chưa khai báo dùng màu mặc định.
+     */
     public static String getHexColor(String colorName) {
         if (colorName == null || colorName.isBlank()) return DEFAULT_HEX;
         return COLOR_HEX.getOrDefault(colorName.trim().toLowerCase(Locale.ROOT), DEFAULT_HEX);
     }
 
+    /**
+     * Định dạng giá trị tiền theo quy ước hiển thị tiếng Việt.
+     */
     public static String formatCurrency(BigDecimal amount) {
         if (amount == null) return "0 đ";
         return NumberFormat.getNumberInstance(new Locale("vi", "VN")).format(amount) + " đ";
     }
 
     @Transactional(readOnly = true)
+    public List<Category> getAllCategories() {
+        return categoryRepository.findAll();
+    }
+
+    /**
+     * Tìm biến thể theo từ khóa, danh mục và ngưỡng tồn kho để phân trang kết quả.
+     */
+    @Transactional(readOnly = true)
     public Page<InventoryItemView> searchInventory(String keyword, Long categoryId, String stockStatus, Pageable pageable) {
+        // 1. Nạp biến thể cùng sản phẩm và danh mục để tránh tra cứu thiếu dữ liệu.
         List<ProductVariant> all = variantRepository.findAllWithProductAndCategory();
 
+        // 2. Áp dụng đồng thời bộ lọc từ khóa, danh mục và mức tồn kho.
         List<InventoryItemView> filtered = all.stream()
                 .filter(v -> {
                     if (keyword == null || keyword.isBlank()) return true;
@@ -106,6 +124,7 @@ public class InventoryService {
                 .map(this::toItemView)
                 .toList();
 
+        // 3. Cắt trang sau khi lọc để tổng số trang phản ánh đúng kết quả.
         int start = (int) pageable.getOffset();
         int end = Math.min(start + pageable.getPageSize(), filtered.size());
         List<InventoryItemView> pageContent = (start <= end && start < filtered.size())
@@ -115,6 +134,9 @@ public class InventoryService {
         return new PageImpl<>(pageContent, pageable, filtered.size());
     }
 
+    /**
+     * Tổng hợp số mã hàng, lượng tồn và giá trị tồn kho hiện tại.
+     */
     @Transactional(readOnly = true)
     public InventorySummary getInventorySummary() {
         List<ProductVariant> all = variantRepository.findAllWithProductAndCategory();
@@ -122,6 +144,7 @@ public class InventoryService {
         long totalSkus = all.size();
         long totalStock = all.stream().mapToLong(ProductVariant::getStockQuantity).sum();
         long lowStockCount = all.stream().filter(v -> v.getStockQuantity() > 0 && v.getStockQuantity() < 5).count();
+
         long outOfStockCount = all.stream().filter(v -> v.getStockQuantity() == 0).count();
         long totalValue = all.stream()
                 .mapToLong(v -> {
@@ -139,11 +162,17 @@ public class InventoryService {
         );
     }
 
+    /**
+     * Lấy các biến thể kèm sản phẩm để chọn khi lập phiếu kho.
+     */
     @Transactional(readOnly = true)
     public List<ProductVariant> getAllVariantsForSelection() {
         return variantRepository.findAllWithProductAndCategory();
     }
 
+    /**
+     * Chuyển các biến thể thành dữ liệu hiển thị trong danh sách chọn của phiếu.
+     */
     @Transactional(readOnly = true)
     public List<InventoryItemView> getAllVariantViewsForSelection() {
         return variantRepository.findAllWithProductAndCategory().stream()
@@ -151,12 +180,18 @@ public class InventoryService {
                 .toList();
     }
 
+    /**
+     * Sinh mã phiếu nhập theo ngày và thứ tự lịch sử hiện có.
+     */
     private synchronized String generateReceiptCode() {
         String datePrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         long nextNum = stockHistoryRepository.count() + 1;
         return String.format("PN-%s-%04d", datePrefix, nextNum);
     }
 
+    /**
+     * Sinh mã phiếu kiểm kê theo quy ước PKK và thứ tự lịch sử hiện có.
+     */
     private synchronized String generateAuditCode() {
         String datePrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         long nextNum = stockHistoryRepository.count() + 1;
@@ -164,11 +199,14 @@ public class InventoryService {
     }
 
     /**
-     * Nhập kho hàng loạt thông qua DTO ReceiptForm.
-     * Cập nhật tồn kho biến thể và ghi nhận lịch sử vào StockHistory mà không cần thực thể ImportReceipt.
+     * Nhập nhiều biến thể trong cùng phiếu và lưu lịch sử cho từng lần tăng tồn.
+     *
+     * @throws IllegalArgumentException nếu phiếu rỗng, biến thể không hợp lệ,
+     *                                  số lượng không dương hoặc giá nhập âm
      */
     @Transactional
     public ReceiptForm importStockReceipt(ReceiptForm form, String performedByEmail) {
+        // 1. Chuẩn hóa dòng phiếu và chặn dữ liệu nhập không hợp lệ.
         if (form == null) {
             throw new IllegalArgumentException("Dữ liệu phiếu nhập không hợp lệ");
         }
@@ -190,6 +228,7 @@ public class InventoryService {
             }
         }
 
+        // 2. Gắn người thao tác và thông tin chung cho phiếu nhập.
         UserProfile performedBy = null;
         if (performedByEmail != null && !performedByEmail.isBlank()) {
             performedBy = userProfileRepository.findByAccountEmail(performedByEmail).orElse(null);
@@ -201,6 +240,7 @@ public class InventoryService {
         String finalReason = (form.getReason() != null && !form.getReason().isBlank())
                 ? form.getReason().trim() : "Nhập hàng vào kho";
 
+        // 3. Tăng tồn từng biến thể và ghi lại số lượng sau nhập.
         for (ReceiptForm.ReceiptItem item : items) {
             ProductVariant variant = variantRepository.findById(item.getVariantId())
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy biến thể sản phẩm có ID: " + item.getVariantId()));
@@ -234,6 +274,9 @@ public class InventoryService {
         return form;
     }
 
+    /**
+     * Chuyển danh sách dòng nhập thành phiếu chuẩn trước khi áp dụng nghiệp vụ nhập kho.
+     */
     @Transactional
     public ReceiptForm importMultiStock(List<ImportItem> items, String supplier, String reason, String performedByEmail) {
         ReceiptForm form = new ReceiptForm();
@@ -249,6 +292,11 @@ public class InventoryService {
         return importStockReceipt(form, performedByEmail);
     }
 
+    /**
+     * Nhập một biến thể và ghi lịch sử kho thông qua quy trình phiếu dùng chung.
+     *
+     * @throws IllegalArgumentException nếu số lượng nhập không lớn hơn 0
+     */
     @Transactional
     public void importStock(Long variantId, int quantity, String supplier, BigDecimal importPrice, String reason, String performedByEmail) {
         if (quantity <= 0) {
@@ -288,11 +336,13 @@ public class InventoryService {
     }
 
     /**
-     * Kiểm kê kho hàng loạt thông qua DTO AuditForm.
-     * Cập nhật tồn kho thực tế cho nhiều biến thể và ghi nhận lịch sử chung mã phiếu kiểm kê (PKK-...).
+     * Đối chiếu tồn thực tế cho nhiều biến thể và ghi lịch sử chung mã phiếu PKK.
+     *
+     * @throws IllegalArgumentException nếu dòng bị trùng, thiếu biến thể hoặc tồn thực tế âm
      */
     @Transactional
     public AuditForm auditStockReceipt(AuditForm form, String performedByEmail) {
+        // 1. Kiểm tra phiếu, bảo đảm mỗi biến thể chỉ xuất hiện một lần.
         if (form == null) {
             throw new IllegalArgumentException("Dữ liệu phiếu kiểm kê không hợp lệ.");
         }
@@ -315,6 +365,7 @@ public class InventoryService {
             }
         }
 
+        // 2. Xác định người kiểm kê và thông tin chung của phiếu.
         UserProfile performedBy = null;
         if (performedByEmail != null && !performedByEmail.isBlank()) {
             performedBy = userProfileRepository.findByAccountEmail(performedByEmail).orElse(null);
@@ -327,6 +378,7 @@ public class InventoryService {
         int totalDiff = 0;
         int changedCount = 0;
 
+        // 3. Điều chỉnh tồn theo số đếm thực tế và ghi chênh lệch vào lịch sử.
         for (AuditForm.AuditItem item : items) {
             ProductVariant variant = variantRepository.findById(item.getVariantId())
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy biến thể sản phẩm có ID: " + item.getVariantId()));
@@ -374,6 +426,11 @@ public class InventoryService {
         return form;
     }
 
+    /**
+     * Kiểm kê một biến thể và ghi nhận chênh lệch qua quy trình phiếu chung.
+     *
+     * @throws IllegalArgumentException nếu số lượng tồn thực tế âm
+     */
     @Transactional
     public void auditStock(Long variantId, int actualStock, String reason, String performedByEmail) {
         if (actualStock < 0) {
@@ -386,6 +443,9 @@ public class InventoryService {
         auditStockReceipt(form, performedByEmail);
     }
 
+    /**
+     * Lấy lịch sử biến động mới nhất trước cho một biến thể.
+     */
     @Transactional(readOnly = true)
     public List<StockHistoryItemView> getVariantHistory(Long variantId) {
         return stockHistoryRepository.findByVariantIdOrderByCreatedAtDesc(variantId).stream()
@@ -393,6 +453,9 @@ public class InventoryService {
                 .toList();
     }
 
+    /**
+     * Lọc lịch sử kho theo từ khóa, thời gian, loại biến động và người thực hiện.
+     */
     @Transactional(readOnly = true)
     public Page<StockHistoryItemView> searchHistory(String keyword,
                                                     LocalDate startDate,
@@ -400,8 +463,10 @@ public class InventoryService {
                                                     String movementType,
                                                     String performer,
                                                     Pageable pageable) {
+        // 1. Nạp dữ liệu liên quan để áp dụng đầy đủ các bộ lọc lịch sử.
         List<StockHistory> all = stockHistoryRepository.findAllWithDetails();
 
+        // 2. Lọc theo nội dung, ngày, loại biến động và người thao tác.
         List<StockHistoryItemView> filtered = all.stream()
                 .filter(h -> {
                     if (keyword == null || keyword.isBlank()) return true;
@@ -462,6 +527,7 @@ public class InventoryService {
                 .map(this::toHistoryView)
                 .toList();
 
+        // 3. Phân trang sau lọc để giữ chính xác tổng số bản ghi.
         int start = (int) pageable.getOffset();
         int end = Math.min(start + pageable.getPageSize(), filtered.size());
         List<StockHistoryItemView> pageContent = (start <= end && start < filtered.size())
@@ -471,17 +537,27 @@ public class InventoryService {
         return new PageImpl<>(pageContent, pageable, filtered.size());
     }
 
+    /**
+     * Lấy nhân viên duy nhất đã ghi nhận thao tác kho để phục vụ bộ lọc.
+     */
     @Transactional(readOnly = true)
     public List<UserProfile> getDistinctPerformers() {
         return stockHistoryRepository.findDistinctPerformers();
     }
 
+    /**
+     * Đếm toàn bộ bản ghi lịch sử để hiển thị tổng quan kho.
+     */
     @Transactional(readOnly = true)
     public long getTotalHistoryCount() {
         return stockHistoryRepository.count();
     }
 
+    /**
+     * Chuyển biến thể thành dòng tồn kho với nhãn trạng thái theo ngưỡng còn hàng.
+     */
     private InventoryItemView toItemView(ProductVariant v) {
+        // 1. Chọn ảnh sản phẩm ưu tiên trước khi dựng thông tin biến thể.
         Product p = v.getProduct();
         String img = "";
         if (p != null) {
@@ -492,6 +568,7 @@ public class InventoryService {
             }
         }
 
+        // 2. Gán nhãn cảnh báo theo ngưỡng tồn kho dùng trong giao diện.
         int stock = v.getStockQuantity();
         String statusText;
         String statusClass;
@@ -506,6 +583,7 @@ public class InventoryService {
             statusClass = "stock-ok";
         }
 
+        // 3. Tập hợp dữ liệu sản phẩm, biến thể và trạng thái để hiển thị.
         return new InventoryItemView(
                 v.getId(),
                 v.getSku() != null ? v.getSku() : String.format("#VAR-%04d", v.getId()),
@@ -524,7 +602,11 @@ public class InventoryService {
         );
     }
 
+    /**
+     * Chuyển bản ghi lịch sử thành dữ liệu hiển thị và nhận diện thao tác tự động.
+     */
     private StockHistoryItemView toHistoryView(StockHistory h) {
+        // 1. Chuẩn hóa loại biến động thành nhãn và kiểu huy hiệu giao diện.
         String typeLabel = switch (h.getType()) {
             case IMPORT -> "Nhập kho";
             case ADJUSTMENT -> "Kiểm kê / Điều chỉnh";
@@ -538,6 +620,7 @@ public class InventoryService {
             case CANCELLED_ORDER -> "badge-cancel";
         };
 
+        // 2. Hiển thị người thực hiện và mã phiếu theo dữ liệu sẵn có.
         String performer = "Hệ thống tự động";
         if (h.getPerformedBy() != null) {
             if (h.getPerformedBy().getFullName() != null && !h.getPerformedBy().getFullName().isBlank()) {
@@ -552,6 +635,7 @@ public class InventoryService {
                 ? h.getReceiptCode()
                 : ("#LOG-" + h.getId());
 
+        // 3. Tổng hợp thông tin biến thể, chênh lệch và thời điểm ghi nhận.
         return new StockHistoryItemView(
                 h.getId(),
                 receiptCode,
@@ -572,7 +656,11 @@ public class InventoryService {
         );
     }
 
-    public record ImportItem(Long variantId, int quantity, BigDecimal importPrice) {
+    public record ImportItem(
+            Long variantId,
+            int quantity,
+            BigDecimal importPrice
+    ) {
     }
 
     public record InventorySummary(

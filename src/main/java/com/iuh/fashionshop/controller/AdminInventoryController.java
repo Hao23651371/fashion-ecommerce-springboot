@@ -2,8 +2,8 @@ package com.iuh.fashionshop.controller;
 
 import com.iuh.fashionshop.dto.AuditForm;
 import com.iuh.fashionshop.dto.ReceiptForm;
-import com.iuh.fashionshop.repository.CategoryRepository;
 import com.iuh.fashionshop.service.InventoryService;
+import com.iuh.fashionshop.repository.CategoryRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -12,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Controller;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
@@ -19,19 +20,29 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import java.time.LocalDate;
 import java.util.List;
 
+/**
+ * Cung cấp trang quản trị tồn kho, phiếu nhập, kiểm kê và lịch sử biến động.
+ * Các thay đổi số lượng được chuyển cho InventoryService để ghi nhận nhất quán.
+ */
 @Controller
 @RequestMapping("/admin/inventory")
 public class AdminInventoryController {
 
     private final InventoryService inventoryService;
-    private final CategoryRepository categoryRepository;
 
-    public AdminInventoryController(InventoryService inventoryService,
-                                    CategoryRepository categoryRepository) {
+    /** Khởi tạo bộ điều khiển kho cùng dịch vụ tồn kho và danh mục. */
+    @Autowired
+    public AdminInventoryController(InventoryService inventoryService) {
         this.inventoryService = inventoryService;
-        this.categoryRepository = categoryRepository;
     }
 
+    /** Constructor giữ tương thích với các caller/test cũ; truy xuất danh mục vẫn do service đảm nhiệm. */
+    @Deprecated
+    public AdminInventoryController(InventoryService inventoryService, CategoryRepository ignoredCategoryRepository) {
+        this(inventoryService);
+    }
+
+    /** Hiển thị danh sách tồn kho hoặc lịch sử theo các bộ lọc đang chọn. */
     @GetMapping
     public String list(@RequestParam(defaultValue = "0") int page,
                        @RequestParam(defaultValue = "10") int size,
@@ -46,6 +57,7 @@ public class AdminInventoryController {
                        @RequestParam(required = false, defaultValue = "ALL") String performer,
                        Model model) {
 
+        // 1. Chuẩn hóa phân trang và lấy danh sách tồn kho cùng số liệu tổng quan.
         int validPage = Math.max(0, page);
         int validSize = Math.min(Math.max(1, size), 50);
         Pageable pageable = PageRequest.of(validPage, validSize);
@@ -55,17 +67,19 @@ public class AdminInventoryController {
 
         InventoryService.InventorySummary summary = inventoryService.getInventorySummary();
 
+        // 2. Chỉ truy vấn lịch sử khi người quản trị đang mở tab tương ứng.
         // Lấy lịch sử biến động kho theo bộ lọc nếu xem tab lịch sử
         Page<InventoryService.StockHistoryItemView> historyPage = null;
         if ("history".equalsIgnoreCase(tab)) {
             historyPage = inventoryService.searchHistory(historyKeyword, startDate, endDate, movementType, performer, pageable);
         }
 
+        // 3. Cấp dữ liệu cho hai tab và giữ lại bộ lọc trên giao diện.
         model.addAttribute("pageTitle", "Quản lý Kho Hàng");
         model.addAttribute("items", items);
         model.addAttribute("historyPage", historyPage);
         model.addAttribute("summary", summary);
-        model.addAttribute("categories", categoryRepository.findAll());
+        model.addAttribute("categories", inventoryService.getAllCategories());
         model.addAttribute("allVariants", inventoryService.getAllVariantsForSelection());
         model.addAttribute("allVariantViews", inventoryService.getAllVariantViewsForSelection());
         model.addAttribute("performers", inventoryService.getDistinctPerformers());
@@ -89,6 +103,7 @@ public class AdminInventoryController {
         return "admin/inventory";
     }
 
+    /** Nhập kho theo phiếu và phản hồi mã phiếu hoặc lỗi nghiệp vụ cho người quản trị. */
     @PostMapping("/import")
     public String importStock(@ModelAttribute ReceiptForm receiptForm,
                               RedirectAttributes redirectAttributes) {
@@ -107,6 +122,7 @@ public class AdminInventoryController {
         return "redirect:/admin/inventory";
     }
 
+    /** Lưu kết quả kiểm kê, bao gồm chênh lệch ròng và số mã SKU đã đối chiếu. */
     @PostMapping("/audit")
     public String auditStock(@ModelAttribute AuditForm auditForm,
                              RedirectAttributes redirectAttributes) {
@@ -129,6 +145,7 @@ public class AdminInventoryController {
         return "redirect:/admin/inventory";
     }
 
+    /** Trả lịch sử biến động của một biến thể cho giao diện tra cứu nhanh. */
     @GetMapping("/api/history/{variantId}")
     @ResponseBody
     public ResponseEntity<List<InventoryService.StockHistoryItemView>> getVariantHistory(@PathVariable Long variantId) {
