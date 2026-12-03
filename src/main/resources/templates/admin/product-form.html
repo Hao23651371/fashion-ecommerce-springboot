@@ -26,7 +26,7 @@
         </button>
     </div>
 
-    <form method="post" th:action="${isEdit} ? @{'/admin/products/edit/' + ${product.id}} : @{/admin/products/new}" id="productForm" enctype="multipart/form-data" novalidate>
+    <form method="post" th:action="${isEdit} ? @{|/admin/products/edit/${product.id}|} : @{/admin/products/new}" id="productForm" enctype="multipart/form-data" novalidate>
         <div class="form-layout">
             <main>
                 <section class="form-card">
